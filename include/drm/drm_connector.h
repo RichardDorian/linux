@@ -996,6 +996,17 @@ struct drm_display_info {
 	struct hdr_sink_metadata hdr_sink_metadata;
 
 	/**
+	 * @hdr10plus: HDR10+ support advertised by the sink in its HDR10+
+	 * Vendor-Specific Video Data Block.
+	 */
+	struct {
+		/** @hdr10plus.supported: sink has an HDR10+ VSVDB. */
+		bool supported;
+		/** @hdr10plus.application_version: Application_Version. */
+		u8 application_version;
+	} hdr10plus;
+
+	/**
 	 * @non_desktop: Non desktop display (HMD).
 	 */
 	bool non_desktop;
