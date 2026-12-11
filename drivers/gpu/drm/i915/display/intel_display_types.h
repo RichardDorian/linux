@@ -1325,6 +1325,8 @@ struct intel_crtc_state {
 		union hdmi_infoframe spd;
 		union hdmi_infoframe hdmi;
 		union hdmi_infoframe drm;
+		/* HDMI 2.1 VTEM (EMP), sent in the GMP DIP on HDMI */
+		u8 vtem[31];
 		struct drm_dp_vsc_sdp vsc;
 		struct drm_dp_as_sdp as_sdp;
 	} infoframes;

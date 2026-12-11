@@ -5555,8 +5555,13 @@ intel_pipe_config_compare(const struct intel_crtc_state *current_config,
 	if (current_config->has_psr || pipe_config->has_psr)
 		exclude_infoframes |= intel_hdmi_infoframe_enable(DP_SDP_VSC);
 
-	if (current_config->vrr.enable || pipe_config->vrr.enable)
+	if (current_config->vrr.enable || pipe_config->vrr.enable) {
 		exclude_infoframes |= intel_hdmi_infoframe_enable(DP_SDP_ADAPTIVE_SYNC);
+		/* HDMI VTEM in the GMP DIP follows vrr.enable */
+		if (intel_crtc_has_type(pipe_config, INTEL_OUTPUT_HDMI))
+			exclude_infoframes |=
+				intel_hdmi_infoframe_enable(HDMI_PACKET_TYPE_GAMUT_METADATA);
+	}
 
 	PIPE_CONF_CHECK_X_WITH_MASK(infoframes.enable, ~exclude_infoframes);
 	PIPE_CONF_CHECK_X(infoframes.gcp);
@@ -5564,6 +5569,7 @@ intel_pipe_config_compare(const struct intel_crtc_state *current_config,
 	PIPE_CONF_CHECK_INFOFRAME(spd);
 	PIPE_CONF_CHECK_INFOFRAME(hdmi);
 	if (!fastset) {
+		PIPE_CONF_CHECK_BUFFER(infoframes.vtem, 31);
 		PIPE_CONF_CHECK_INFOFRAME(drm);
 		PIPE_CONF_CHECK_DP_AS_SDP(as_sdp);
 	}

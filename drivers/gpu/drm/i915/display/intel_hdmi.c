@@ -850,6 +850,64 @@ intel_hdmi_compute_hdmi_infoframe(struct intel_encoder *encoder,
 	return true;
 }
 
+/*
+ * HDMI 2.1 Video Timing Extended Metadata packet, layout per HDMI 2.1
+ * 10.10 (same as amdgpu's mod_build_infopacket_vtem()). It tells the
+ * sink that the vertical blanking may stretch from frame to frame.
+ */
+#define VTEM_HB0_EMP		0x7f
+#define VTEM_HB1_FIRST_LAST	0xc0
+#define VTEM_PB0_VFR		BIT(2)
+#define VTEM_ORG_HDMI		1
+#define VTEM_DATA_SET_TAG	1
+#define VTEM_DATA_SET_LENGTH	4
+#define VTEM_MD0_VRR_EN		BIT(0)
+
+static void
+intel_hdmi_compute_vtem(struct intel_encoder *encoder,
+			struct intel_crtc_state *crtc_state,
+			struct drm_connector_state *conn_state)
+{
+	struct intel_display *display = to_intel_display(encoder);
+	const struct drm_display_mode *mode = &crtc_state->hw.adjusted_mode;
+	u8 *hb = crtc_state->infoframes.vtem;
+	u8 *pb = hb + 3;
+	int refresh;
+
+	if (!display->params.enable_hdmi_vrr || !crtc_state->vrr.enable)
+		return;
+
+	memset(crtc_state->infoframes.vtem, 0,
+	       sizeof(crtc_state->infoframes.vtem));
+
+	hb[0] = VTEM_HB0_EMP;
+	hb[1] = VTEM_HB1_FIRST_LAST;
+	hb[2] = 0;			/* sequence index */
+
+	pb[0] = VTEM_PB0_VFR;
+	pb[2] = VTEM_ORG_HDMI;
+	pb[3] = 0;
+	pb[4] = VTEM_DATA_SET_TAG;
+	pb[5] = 0;
+	pb[6] = VTEM_DATA_SET_LENGTH;
+
+	/* MD0-MD3 */
+	pb[7] = VTEM_MD0_VRR_EN;	/* FVA_Factor_M1 = 0, M_CONST = 0 */
+
+	/* Base timing only needed when there's no CTA VIC for the mode */
+	if (!drm_match_cea_mode(mode)) {
+		refresh = drm_mode_vrefresh(mode);
+		pb[8] = min(mode->crtc_vsync_start - mode->crtc_vdisplay, 255);
+		pb[9] = (refresh >> 8) & 0x3;
+		pb[10] = refresh & 0xff;
+	}
+
+	crtc_state->infoframes.enable |=
+		intel_hdmi_infoframe_enable(HDMI_PACKET_TYPE_GAMUT_METADATA);
+
+	drm_dbg_kms(display->drm, "HDMI VRR: sending VTEM, VRR_EN=1\n");
+}
+
 static bool
 intel_hdmi_compute_drm_infoframe(struct intel_encoder *encoder,
 				 struct intel_crtc_state *crtc_state,
@@ -1235,6 +1293,53 @@ static void vlv_set_infoframes(struct intel_encoder *encoder,
 			      &crtc_state->infoframes.hdmi);
 }
 
+/*
+ * EXPERIMENTAL: HDMI has no use for the GMP DIP, so the VTEM goes there.
+ * Whether the hardware sends its content as-is with an EMP header is
+ * exactly what this POC needs to find out.
+ */
+static void intel_hdmi_write_vtem(struct intel_encoder *encoder,
+				  const struct intel_crtc_state *crtc_state)
+{
+	struct intel_digital_port *dig_port = enc_to_dig_port(encoder);
+	u8 buffer[VIDEO_DIP_DATA_SIZE];
+
+	BUILD_BUG_ON(sizeof(crtc_state->infoframes.vtem) + 1 > sizeof(buffer));
+
+	if ((crtc_state->infoframes.enable &
+	     intel_hdmi_infoframe_enable(HDMI_PACKET_TYPE_GAMUT_METADATA)) == 0)
+		return;
+
+	/* HB0-HB2, then the hole (see big comment above), then PB0-PB27 */
+	memcpy(buffer, crtc_state->infoframes.vtem, 3);
+	buffer[3] = 0;
+	memcpy(&buffer[4], &crtc_state->infoframes.vtem[3],
+	       sizeof(crtc_state->infoframes.vtem) - 3);
+
+	dig_port->write_infoframe(encoder, crtc_state,
+				  HDMI_PACKET_TYPE_GAMUT_METADATA,
+				  buffer, sizeof(buffer));
+}
+
+void intel_hdmi_read_vtem(struct intel_encoder *encoder,
+			  struct intel_crtc_state *crtc_state)
+{
+	struct intel_digital_port *dig_port = enc_to_dig_port(encoder);
+	u8 buffer[VIDEO_DIP_DATA_SIZE];
+
+	if ((crtc_state->infoframes.enable &
+	     intel_hdmi_infoframe_enable(HDMI_PACKET_TYPE_GAMUT_METADATA)) == 0)
+		return;
+
+	dig_port->read_infoframe(encoder, crtc_state,
+				 HDMI_PACKET_TYPE_GAMUT_METADATA,
+				 buffer, sizeof(buffer));
+
+	memcpy(crtc_state->infoframes.vtem, buffer, 3);
+	memcpy(&crtc_state->infoframes.vtem[3], &buffer[4],
+	       sizeof(crtc_state->infoframes.vtem) - 3);
+}
+
 void intel_hdmi_fastset_infoframes(struct intel_encoder *encoder,
 				   const struct intel_crtc_state *crtc_state,
 				   const struct drm_connector_state *conn_state)
@@ -1243,13 +1348,23 @@ void intel_hdmi_fastset_infoframes(struct intel_encoder *encoder,
 	intel_reg_t reg = HSW_TVIDEO_DIP_CTL(display,
 					    crtc_state->cpu_transcoder);
 	u32 val = intel_de_read(display, reg);
+	u32 mask = 0;
 
-	if ((crtc_state->infoframes.enable &
-		intel_hdmi_infoframe_enable(HDMI_INFOFRAME_TYPE_DRM)) == 0 &&
-			(val & VIDEO_DIP_ENABLE_DRM_GLK) == 0)
+	if (crtc_state->infoframes.enable &
+	    intel_hdmi_infoframe_enable(HDMI_INFOFRAME_TYPE_DRM) ||
+	    val & VIDEO_DIP_ENABLE_DRM_GLK)
+		mask |= VIDEO_DIP_ENABLE_DRM_GLK;
+
+	/* The VTEM follows VRR being toggled, which is done by fastset */
+	if (crtc_state->infoframes.enable &
+	    intel_hdmi_infoframe_enable(HDMI_PACKET_TYPE_GAMUT_METADATA) ||
+	    val & VIDEO_DIP_ENABLE_GMP_HSW)
+		mask |= VIDEO_DIP_ENABLE_GMP_HSW;
+
+	if (!mask)
 		return;
 
-	val &= ~(VIDEO_DIP_ENABLE_DRM_GLK);
+	val &= ~mask;
 
 	intel_de_write(display, reg, val);
 	intel_de_posting_read(display, reg);
@@ -1257,6 +1372,7 @@ void intel_hdmi_fastset_infoframes(struct intel_encoder *encoder,
 	intel_write_infoframe(encoder, crtc_state,
 			      HDMI_INFOFRAME_TYPE_DRM,
 			      &crtc_state->infoframes.drm);
+	intel_hdmi_write_vtem(encoder, crtc_state);
 }
 
 static void hsw_set_infoframes(struct intel_encoder *encoder,
@@ -1301,6 +1417,7 @@ static void hsw_set_infoframes(struct intel_encoder *encoder,
 	intel_write_infoframe(encoder, crtc_state,
 			      HDMI_INFOFRAME_TYPE_DRM,
 			      &crtc_state->infoframes.drm);
+	intel_hdmi_write_vtem(encoder, crtc_state);
 }
 
 void intel_dp_dual_mode_set_tmds_output(struct intel_hdmi *hdmi, bool enable)
@@ -2450,6 +2567,7 @@ int intel_hdmi_compute_config(struct intel_encoder *encoder,
 	}
 
 	intel_vrr_compute_config(pipe_config, conn_state);
+	intel_hdmi_compute_vtem(encoder, pipe_config, conn_state);
 
 	intel_hdmi_compute_gcp_infoframe(encoder, pipe_config,
 					 conn_state);
@@ -2579,6 +2697,10 @@ intel_hdmi_set_edid(struct drm_connector *_connector)
 
 	/* Below we depend on display info having been updated */
 	drm_edid_connector_update(&connector->base, drm_edid);
+
+	if (connector->base.vrr_capable_property)
+		drm_connector_set_vrr_capable_property(&connector->base,
+						       intel_vrr_is_capable(connector));
 
 	connector->detect_edid = drm_edid;
 
@@ -2735,6 +2857,9 @@ intel_hdmi_add_properties(struct intel_hdmi *intel_hdmi, struct drm_connector *_
 
 	if (!HAS_GMCH(display))
 		drm_connector_attach_max_bpc_property(&connector->base, 8, 12);
+
+	if (HAS_VRR(display) && display->params.enable_hdmi_vrr)
+		drm_connector_attach_vrr_capable_property(&connector->base);
 }
 
 /*
