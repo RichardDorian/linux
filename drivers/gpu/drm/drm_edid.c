@@ -5264,6 +5264,28 @@ static bool cea_db_is_amd_vsdb(const struct cea_db *db)
 		cea_db_payload_len(db) <= AMD_VSDB_V3_PAYLOAD_MAX_LEN;
 }
 
+/* CTA-861-H 7.5.11 Vendor-Specific Video Data Block carrying HDR10+ */
+static bool cea_db_is_hdr10plus_vsvdb(const struct cea_db *db)
+{
+	return cea_db_is_extended_tag(db, CTA_EXT_DB_VENDOR) &&
+		cea_db_payload_len(db) >= 5 &&
+		oui(db->data[3], db->data[2], db->data[1]) == HDR10PLUS_IEEE_OUI;
+}
+
+static void drm_parse_hdr10plus_vsvdb(struct drm_connector *connector,
+				      const struct cea_db *db)
+{
+	struct drm_display_info *info = &connector->display_info;
+
+	info->hdr10plus.supported = true;
+	info->hdr10plus.application_version = db->data[4] & 0x3;
+
+	drm_dbg_kms(connector->dev,
+		    "[CONNECTOR:%d:%s] HDR10+ supported, application version %u\n",
+		    connector->base.id, connector->name,
+		    info->hdr10plus.application_version);
+}
+
 static bool cea_db_is_vcdb(const struct cea_db *db)
 {
 	return cea_db_is_extended_tag(db, CTA_EXT_DB_VIDEO_CAP) &&
@@ -6672,6 +6694,8 @@ static void drm_parse_cea_ext(struct drm_connector *connector,
 			drm_parse_vcdb(connector, data);
 		else if (cea_db_is_hdmi_hdr_metadata_block(db))
 			drm_parse_hdr_metadata_block(connector, data);
+		else if (cea_db_is_hdr10plus_vsvdb(db))
+			drm_parse_hdr10plus_vsvdb(connector, db);
 		else if (cea_db_tag(db) == CTA_DB_VIDEO)
 			parse_cta_vdb(connector, db);
 		else if (cea_db_tag(db) == CTA_DB_AUDIO)
@@ -6837,6 +6861,7 @@ static void drm_reset_display_info(struct drm_connector *connector)
 	info->rgb_quant_range_selectable = false;
 	memset(&info->hdmi, 0, sizeof(info->hdmi));
 	memset(&info->hdr_sink_metadata, 0, sizeof(info->hdr_sink_metadata));
+	memset(&info->hdr10plus, 0, sizeof(info->hdr10plus));
 
 	info->edid_hdmi_rgb444_dc_modes = 0;
 	info->edid_hdmi_ycbcr444_dc_modes = 0;

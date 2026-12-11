@@ -996,6 +996,17 @@ struct drm_display_info {
 	struct hdr_sink_metadata hdr_sink_metadata;
 
 	/**
+	 * @hdr10plus: HDR10+ support advertised by the sink in its HDR10+
+	 * Vendor-Specific Video Data Block.
+	 */
+	struct {
+		/** @hdr10plus.supported: sink has an HDR10+ VSVDB. */
+		bool supported;
+		/** @hdr10plus.application_version: Application_Version. */
+		u8 application_version;
+	} hdr10plus;
+
+	/**
 	 * @non_desktop: Non desktop display (HMD).
 	 */
 	bool non_desktop;
@@ -1363,6 +1374,13 @@ struct drm_connector_state {
 	 * DRM blob property for HDR output metadata
 	 */
 	struct drm_property_blob *hdr_output_metadata;
+
+	/**
+	 * @hdr10plus_metadata:
+	 * DRM blob property for HDR10+ dynamic metadata, see
+	 * &struct hdr10plus_metadata.
+	 */
+	struct drm_property_blob *hdr10plus_metadata;
 
 	/**
 	 * @hdmi: HDMI-related variable and properties. Filled by
@@ -2887,6 +2905,9 @@ void drm_connector_attach_panel_type_property(struct drm_connector *connector);
 int drm_connector_attach_broadcast_rgb_property(struct drm_connector *connector);
 int drm_connector_attach_colorspace_property(struct drm_connector *connector);
 void drm_connector_attach_hdr_output_metadata_property(struct drm_connector *connector);
+int drm_connector_attach_hdr10plus_metadata_property(struct drm_connector *connector);
+bool drm_connector_atomic_hdr10plus_metadata_equal(struct drm_connector_state *old_state,
+						   struct drm_connector_state *new_state);
 bool drm_connector_atomic_hdr_metadata_equal(struct drm_connector_state *old_state,
 					     struct drm_connector_state *new_state);
 int drm_mode_create_aspect_ratio_property(struct drm_device *dev);

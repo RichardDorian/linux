@@ -931,6 +931,13 @@ static int drm_atomic_connector_set_property(struct drm_connector *connector,
 				-1, sizeof(struct hdr_output_metadata), -1,
 				&replaced);
 		return ret;
+	} else if (property == config->hdr10plus_metadata_property) {
+		ret = drm_property_replace_blob_from_id(dev,
+				&state->hdr10plus_metadata,
+				val,
+				-1, sizeof(struct hdr10plus_metadata), -1,
+				&replaced);
+		return ret;
 	} else if (property == config->aspect_ratio_property) {
 		state->picture_aspect_ratio = val;
 	} else if (property == config->content_type_property) {
@@ -1039,6 +1046,9 @@ drm_atomic_connector_get_property(struct drm_connector *connector,
 	} else if (property == config->hdr_output_metadata_property) {
 		*val = state->hdr_output_metadata ?
 			state->hdr_output_metadata->base.id : 0;
+	} else if (property == config->hdr10plus_metadata_property) {
+		*val = state->hdr10plus_metadata ?
+			state->hdr10plus_metadata->base.id : 0;
 	} else if (property == config->content_protection_property) {
 		*val = state->content_protection;
 	} else if (property == config->hdcp_content_type_property) {

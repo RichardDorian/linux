@@ -1325,6 +1325,11 @@ struct intel_crtc_state {
 		union hdmi_infoframe spd;
 		union hdmi_infoframe hdmi;
 		union hdmi_infoframe drm;
+		/*
+		 * Packed HDR10+ VSIF. When set (hdr10plus[0] != 0) it is
+		 * sent in the vendor DIP in place of @hdmi.
+		 */
+		u8 hdr10plus[31];
 		struct drm_dp_vsc_sdp vsc;
 		struct drm_dp_as_sdp as_sdp;
 	} infoframes;

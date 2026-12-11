@@ -5562,8 +5562,15 @@ intel_pipe_config_compare(const struct intel_crtc_state *current_config,
 	PIPE_CONF_CHECK_X(infoframes.gcp);
 	PIPE_CONF_CHECK_INFOFRAME(avi);
 	PIPE_CONF_CHECK_INFOFRAME(spd);
-	PIPE_CONF_CHECK_INFOFRAME(hdmi);
+	/*
+	 * HDR10+ takes the vendor DIP from the HDMI VSIF and changes every
+	 * frame, so both are left to fastset when HDR10+ is involved.
+	 */
+	if (!fastset || (!current_config->infoframes.hdr10plus[0] &&
+			 !pipe_config->infoframes.hdr10plus[0]))
+		PIPE_CONF_CHECK_INFOFRAME(hdmi);
 	if (!fastset) {
+		PIPE_CONF_CHECK_BUFFER(infoframes.hdr10plus, 31);
 		PIPE_CONF_CHECK_INFOFRAME(drm);
 		PIPE_CONF_CHECK_DP_AS_SDP(as_sdp);
 	}

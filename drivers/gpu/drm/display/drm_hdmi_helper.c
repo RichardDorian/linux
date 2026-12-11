@@ -88,6 +88,71 @@ int drm_hdmi_infoframe_set_hdr_metadata(struct hdmi_drm_infoframe *frame,
 }
 EXPORT_SYMBOL(drm_hdmi_infoframe_set_hdr_metadata);
 
+/**
+ * drm_hdmi_hdr10plus_infoframe_pack() - pack an HDR10+ Vendor Specific InfoFrame
+ * @metadata: HDR10+ metadata from userspace
+ * @buffer: destination buffer
+ * @size: size of @buffer, at least %DRM_HDMI_HDR10PLUS_INFOFRAME_SIZE
+ *
+ * Packs @metadata into an HDR10+ Vendor Specific InfoFrame (IEEE OUI
+ * 0x90848B), header and checksum included, in the same layout as
+ * hdmi_infoframe_pack() produces.
+ *
+ * Returns:
+ * Number of bytes packed on success, negative errno if @metadata holds
+ * out-of-range values or @buffer is too small.
+ */
+ssize_t drm_hdmi_hdr10plus_infoframe_pack(const struct hdr10plus_metadata *metadata,
+					  u8 *buffer, size_t size)
+{
+	/* pb[0] is PB0, the checksum, which follows the 3 header bytes */
+	u8 *pb = buffer + HDMI_INFOFRAME_HEADER_SIZE - 1;
+	u8 csum = 0;
+	int i;
+
+	if (size < DRM_HDMI_HDR10PLUS_INFOFRAME_SIZE)
+		return -ENOSPC;
+
+	if (metadata->application_version > 3 ||
+	    metadata->targeted_system_display_max_luminance > 31 ||
+	    metadata->num_bezier_curve_anchors > 9 ||
+	    metadata->graphics_overlay_flag > 1 ||
+	    metadata->no_delay_flag > 1 ||
+	    metadata->knee_point_x > 1023 ||
+	    metadata->knee_point_y > 1023 ||
+	    metadata->pad0 || memchr_inv(metadata->pad1, 0, sizeof(metadata->pad1)))
+		return -EINVAL;
+
+	memset(buffer, 0, DRM_HDMI_HDR10PLUS_INFOFRAME_SIZE);
+
+	buffer[0] = HDMI_INFOFRAME_TYPE_VENDOR;
+	buffer[1] = 1;
+	buffer[2] = DRM_HDMI_HDR10PLUS_PAYLOAD_SIZE;
+
+	pb[1] = HDR10PLUS_IEEE_OUI & 0xff;
+	pb[2] = (HDR10PLUS_IEEE_OUI >> 8) & 0xff;
+	pb[3] = (HDR10PLUS_IEEE_OUI >> 16) & 0xff;
+	pb[4] = metadata->application_version << 6 |
+		metadata->targeted_system_display_max_luminance << 1;
+	pb[5] = metadata->average_maxrgb;
+	memcpy(&pb[6], metadata->distribution_values, 9);
+	pb[15] = metadata->num_bezier_curve_anchors << 4 |
+		 (metadata->knee_point_x >> 6);
+	pb[16] = (metadata->knee_point_x & 0x3f) << 2 |
+		 (metadata->knee_point_y >> 8);
+	pb[17] = metadata->knee_point_y & 0xff;
+	memcpy(&pb[18], metadata->bezier_curve_anchors, 9);
+	pb[27] = metadata->graphics_overlay_flag << 7 |
+		 metadata->no_delay_flag << 6;
+
+	for (i = 0; i < DRM_HDMI_HDR10PLUS_INFOFRAME_SIZE; i++)
+		csum += buffer[i];
+	pb[0] = 256 - csum;
+
+	return DRM_HDMI_HDR10PLUS_INFOFRAME_SIZE;
+}
+EXPORT_SYMBOL(drm_hdmi_hdr10plus_infoframe_pack);
+
 /* HDMI Colorspace Spec Definitions */
 #define FULL_COLORIMETRY_MASK		0x1FF
 #define NORMAL_COLORIMETRY_MASK		0x3

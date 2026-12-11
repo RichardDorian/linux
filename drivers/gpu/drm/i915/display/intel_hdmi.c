@@ -669,6 +669,11 @@ u32 intel_hdmi_infoframes_enabled(struct intel_encoder *encoder,
  * trick them by giving an offset into the buffer and moving back the header
  * bytes by one.
  */
+static bool intel_hdmi_has_hdr10plus(const struct intel_crtc_state *crtc_state)
+{
+	return crtc_state->infoframes.hdr10plus[0] != 0;
+}
+
 static void intel_write_infoframe(struct intel_encoder *encoder,
 				  const struct intel_crtc_state *crtc_state,
 				  enum hdmi_infoframe_type type,
@@ -678,9 +683,23 @@ static void intel_write_infoframe(struct intel_encoder *encoder,
 	u8 buffer[VIDEO_DIP_DATA_SIZE];
 	ssize_t len;
 
+	BUILD_BUG_ON(sizeof(crtc_state->infoframes.hdr10plus) !=
+		     DRM_HDMI_HDR10PLUS_INFOFRAME_SIZE);
+	BUILD_BUG_ON(sizeof(crtc_state->infoframes.hdr10plus) + 1 >
+		     sizeof(buffer));
+
 	if ((crtc_state->infoframes.enable &
 	     intel_hdmi_infoframe_enable(type)) == 0)
 		return;
+
+	/* The HDR10+ VSIF is already packed, it only needs the 'hole' */
+	if (type == HDMI_INFOFRAME_TYPE_VENDOR &&
+	    intel_hdmi_has_hdr10plus(crtc_state)) {
+		memcpy(&buffer[1], crtc_state->infoframes.hdr10plus,
+		       sizeof(crtc_state->infoframes.hdr10plus));
+		len = sizeof(crtc_state->infoframes.hdr10plus);
+		goto write;
+	}
 
 	if (drm_WARN_ON(encoder->base.dev, frame->any.type != type))
 		return;
@@ -690,6 +709,7 @@ static void intel_write_infoframe(struct intel_encoder *encoder,
 	if (drm_WARN_ON(encoder->base.dev, len < 0))
 		return;
 
+write:
 	/* Insert the 'hole' (see big comment above) at position 3 */
 	memmove(&buffer[0], &buffer[1], 3);
 	buffer[3] = 0;
@@ -729,6 +749,41 @@ void intel_read_infoframe(struct intel_encoder *encoder,
 		drm_dbg_kms(encoder->base.dev,
 			    "Found the wrong infoframe type 0x%x (expected 0x%02x)\n",
 			    frame->any.type, type);
+}
+
+/*
+ * The vendor DIP may hold an HDR10+ VSIF instead of the HDMI VSIF.
+ * hdmi_infoframe_unpack() doesn't know that OUI, so read it back raw.
+ */
+void intel_hdmi_read_hdr10plus_infoframe(struct intel_encoder *encoder,
+					 struct intel_crtc_state *crtc_state)
+{
+	struct intel_digital_port *dig_port = enc_to_dig_port(encoder);
+	u8 buffer[VIDEO_DIP_DATA_SIZE];
+	const u8 *frame = &buffer[1];
+
+	if ((crtc_state->infoframes.enable &
+	     intel_hdmi_infoframe_enable(HDMI_INFOFRAME_TYPE_VENDOR)) == 0)
+		return;
+
+	dig_port->read_infoframe(encoder, crtc_state,
+				 HDMI_INFOFRAME_TYPE_VENDOR,
+				 buffer, sizeof(buffer));
+
+	/* Fill the 'hole' (see big comment above) at position 3 */
+	memmove(&buffer[1], &buffer[0], 3);
+
+	/* frame[] is HB0-HB2, PB0 (checksum), PB1-PB3 (OUI), ... */
+	if (frame[0] != HDMI_INFOFRAME_TYPE_VENDOR ||
+	    frame[4] != (HDR10PLUS_IEEE_OUI & 0xff) ||
+	    frame[5] != ((HDR10PLUS_IEEE_OUI >> 8) & 0xff) ||
+	    frame[6] != ((HDR10PLUS_IEEE_OUI >> 16) & 0xff))
+		return;
+
+	memcpy(crtc_state->infoframes.hdr10plus, frame,
+	       sizeof(crtc_state->infoframes.hdr10plus));
+	memset(&crtc_state->infoframes.hdmi, 0,
+	       sizeof(crtc_state->infoframes.hdmi));
 }
 
 static bool
@@ -846,6 +901,60 @@ intel_hdmi_compute_hdmi_infoframe(struct intel_encoder *encoder,
 	ret = hdmi_vendor_infoframe_check(frame);
 	if (drm_WARN_ON(encoder->base.dev, ret))
 		return false;
+
+	return true;
+}
+
+static bool
+intel_hdmi_compute_hdr10plus_infoframe(struct intel_encoder *encoder,
+				       struct intel_crtc_state *crtc_state,
+				       struct drm_connector_state *conn_state)
+{
+	struct intel_display *display = to_intel_display(encoder);
+	struct drm_connector *connector = conn_state->connector;
+	const struct hdmi_vendor_infoframe *hdmi =
+		&crtc_state->infoframes.hdmi.vendor.hdmi;
+	u32 vendor = intel_hdmi_infoframe_enable(HDMI_INFOFRAME_TYPE_VENDOR);
+	ssize_t ret;
+
+	if (DISPLAY_VER(display) < 10 || !crtc_state->has_infoframe)
+		return true;
+
+	if (!conn_state->hdr10plus_metadata)
+		return true;
+
+	if (!connector->display_info.hdr10plus.supported) {
+		drm_dbg_kms(display->drm,
+			    "[CONNECTOR:%d:%s] sink lacks HDR10+, ignoring metadata\n",
+			    connector->base.id, connector->name);
+		return true;
+	}
+
+	/*
+	 * There is a single vendor DIP. Keep the HDMI VSIF when the mode
+	 * really needs it (HDMI VIC or 3D), otherwise send HDR10+ in its place.
+	 */
+	if ((crtc_state->infoframes.enable & vendor) &&
+	    (hdmi->vic || hdmi->s3d_struct != HDMI_3D_STRUCTURE_INVALID)) {
+		drm_dbg_kms(display->drm,
+			    "[CONNECTOR:%d:%s] HDMI VSIF needed, not sending HDR10+\n",
+			    connector->base.id, connector->name);
+		return true;
+	}
+
+	ret = drm_hdmi_hdr10plus_infoframe_pack(conn_state->hdr10plus_metadata->data,
+						crtc_state->infoframes.hdr10plus,
+						sizeof(crtc_state->infoframes.hdr10plus));
+	if (ret < 0) {
+		drm_dbg_kms(display->drm,
+			    "[CONNECTOR:%d:%s] invalid HDR10+ metadata\n",
+			    connector->base.id, connector->name);
+		return false;
+	}
+
+	memset(&crtc_state->infoframes.hdmi, 0,
+	       sizeof(crtc_state->infoframes.hdmi));
+	crtc_state->infoframes.enable |= vendor;
 
 	return true;
 }
@@ -1243,13 +1352,23 @@ void intel_hdmi_fastset_infoframes(struct intel_encoder *encoder,
 	intel_reg_t reg = HSW_TVIDEO_DIP_CTL(display,
 					    crtc_state->cpu_transcoder);
 	u32 val = intel_de_read(display, reg);
+	u32 mask = 0;
 
-	if ((crtc_state->infoframes.enable &
-		intel_hdmi_infoframe_enable(HDMI_INFOFRAME_TYPE_DRM)) == 0 &&
-			(val & VIDEO_DIP_ENABLE_DRM_GLK) == 0)
+	if (crtc_state->infoframes.enable &
+	    intel_hdmi_infoframe_enable(HDMI_INFOFRAME_TYPE_DRM) ||
+	    val & VIDEO_DIP_ENABLE_DRM_GLK)
+		mask |= VIDEO_DIP_ENABLE_DRM_GLK;
+
+	/* HDR10+ metadata changes per frame and is updated by fastset */
+	if (crtc_state->infoframes.enable &
+	    intel_hdmi_infoframe_enable(HDMI_INFOFRAME_TYPE_VENDOR) ||
+	    val & VIDEO_DIP_ENABLE_VS_HSW)
+		mask |= VIDEO_DIP_ENABLE_VS_HSW;
+
+	if (!mask)
 		return;
 
-	val &= ~(VIDEO_DIP_ENABLE_DRM_GLK);
+	val &= ~mask;
 
 	intel_de_write(display, reg, val);
 	intel_de_posting_read(display, reg);
@@ -1257,6 +1376,9 @@ void intel_hdmi_fastset_infoframes(struct intel_encoder *encoder,
 	intel_write_infoframe(encoder, crtc_state,
 			      HDMI_INFOFRAME_TYPE_DRM,
 			      &crtc_state->infoframes.drm);
+	intel_write_infoframe(encoder, crtc_state,
+			      HDMI_INFOFRAME_TYPE_VENDOR,
+			      &crtc_state->infoframes.hdmi);
 }
 
 static void hsw_set_infoframes(struct intel_encoder *encoder,
@@ -2469,6 +2591,11 @@ int intel_hdmi_compute_config(struct intel_encoder *encoder,
 		return -EINVAL;
 	}
 
+	if (!intel_hdmi_compute_hdr10plus_infoframe(encoder, pipe_config, conn_state)) {
+		drm_dbg_kms(display->drm, "bad HDR10+ infoframe\n");
+		return -EINVAL;
+	}
+
 	if (!intel_hdmi_compute_drm_infoframe(encoder, pipe_config, conn_state)) {
 		drm_dbg_kms(display->drm, "bad DRM infoframe\n");
 		return -EINVAL;
@@ -2730,8 +2857,10 @@ intel_hdmi_add_properties(struct intel_hdmi *intel_hdmi, struct drm_connector *_
 	intel_attach_hdmi_colorspace_property(&connector->base);
 	drm_connector_attach_content_type_property(&connector->base);
 
-	if (DISPLAY_VER(display) >= 10)
+	if (DISPLAY_VER(display) >= 10) {
 		drm_connector_attach_hdr_output_metadata_property(&connector->base);
+		drm_connector_attach_hdr10plus_metadata_property(&connector->base);
+	}
 
 	if (!HAS_GMCH(display))
 		drm_connector_attach_max_bpc_property(&connector->base, 8, 12);
