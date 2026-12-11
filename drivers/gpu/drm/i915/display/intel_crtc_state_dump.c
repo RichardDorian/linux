@@ -276,8 +276,14 @@ void intel_crtc_state_dump(const struct intel_crtc_state *pipe_config,
 	    intel_hdmi_infoframe_enable(HDMI_INFOFRAME_TYPE_SPD))
 		intel_dump_infoframe(display, &pipe_config->infoframes.spd);
 	if (pipe_config->infoframes.enable &
-	    intel_hdmi_infoframe_enable(HDMI_INFOFRAME_TYPE_VENDOR))
-		intel_dump_infoframe(display, &pipe_config->infoframes.hdmi);
+	    intel_hdmi_infoframe_enable(HDMI_INFOFRAME_TYPE_VENDOR)) {
+		if (pipe_config->infoframes.hdr10plus[0])
+			drm_print_hex_dump(&p, "HDR10+ VSIF: ",
+					   pipe_config->infoframes.hdr10plus,
+					   sizeof(pipe_config->infoframes.hdr10plus));
+		else
+			intel_dump_infoframe(display, &pipe_config->infoframes.hdmi);
+	}
 	if (pipe_config->infoframes.enable &
 	    intel_hdmi_infoframe_enable(HDMI_INFOFRAME_TYPE_DRM))
 		intel_dump_infoframe(display, &pipe_config->infoframes.drm);
