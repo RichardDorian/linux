@@ -39,6 +39,36 @@
 #define DCB_CORRECTION_AGGRESSIVENESS	1000 /* ms × 100; 10 ms */
 #define DCB_BLANK_TARGET		50
 
+/*
+ * HDMI 2.1 sinks advertise VRRmin/VRRmax in the HDMI Forum VSDB.
+ * VRRmax == 0 means "up to the refresh rate of the video format".
+ */
+static bool intel_vrr_hdmi_is_capable(struct intel_connector *connector)
+{
+	struct intel_display *display = to_intel_display(connector);
+	const struct drm_hdmi_vrr_cap *vrr_cap =
+		&connector->base.display_info.hdmi.vrr_cap;
+
+	if (!display->params.enable_hdmi_vrr)
+		return false;
+
+	return vrr_cap->supported && vrr_cap->vrr_min;
+}
+
+static void intel_vrr_sink_range(struct intel_connector *connector,
+				 int vrefresh, int *min_vfreq, int *max_vfreq)
+{
+	const struct drm_display_info *info = &connector->base.display_info;
+
+	if (connector->base.connector_type == DRM_MODE_CONNECTOR_HDMIA) {
+		*min_vfreq = info->hdmi.vrr_cap.vrr_min;
+		*max_vfreq = info->hdmi.vrr_cap.vrr_max ?: vrefresh;
+	} else {
+		*min_vfreq = info->monitor_range.min_vfreq;
+		*max_vfreq = info->monitor_range.max_vfreq;
+	}
+}
+
 bool intel_vrr_is_capable(struct intel_connector *connector)
 {
 	struct intel_display *display = to_intel_display(connector);
@@ -47,6 +77,9 @@ bool intel_vrr_is_capable(struct intel_connector *connector)
 
 	if (!HAS_VRR(display))
 		return false;
+
+	if (connector->base.connector_type == DRM_MODE_CONNECTOR_HDMIA)
+		return intel_vrr_hdmi_is_capable(connector);
 
 	/*
 	 * DP Sink is capable of VRR video timings if
@@ -91,11 +124,16 @@ bool intel_vrr_is_capable(struct intel_connector *connector)
 
 bool intel_vrr_is_in_range(struct intel_connector *connector, int vrefresh)
 {
-	const struct drm_display_info *info = &connector->base.display_info;
+	int min_vfreq, max_vfreq;
 
-	return intel_vrr_is_capable(connector) &&
-		vrefresh >= info->monitor_range.min_vfreq &&
-		vrefresh <= info->monitor_range.max_vfreq;
+	if (!intel_vrr_is_capable(connector))
+		return false;
+
+	intel_vrr_sink_range(connector, vrefresh, &min_vfreq, &max_vfreq);
+
+	/* Mirror the DP rule: a range under 10 Hz isn't worth it */
+	return max_vfreq - min_vfreq > 10 &&
+		vrefresh >= min_vfreq && vrefresh <= max_vfreq;
 }
 
 bool intel_vrr_possible(const struct intel_crtc_state *crtc_state)
@@ -413,11 +451,14 @@ static
 int intel_vrr_compute_vmax(struct intel_connector *connector,
 			   const struct drm_display_mode *adjusted_mode)
 {
-	const struct drm_display_info *info = &connector->base.display_info;
+	int min_vfreq, max_vfreq;
 	int vmax;
 
+	intel_vrr_sink_range(connector, drm_mode_vrefresh(adjusted_mode),
+			     &min_vfreq, &max_vfreq);
+
 	vmax = adjusted_mode->crtc_clock * 1000 /
-		(adjusted_mode->crtc_htotal * info->monitor_range.min_vfreq);
+		(adjusted_mode->crtc_htotal * min_vfreq);
 	vmax = max_t(int, vmax, adjusted_mode->crtc_vtotal);
 
 	return vmax;

@@ -124,6 +124,10 @@ intel_display_param_named_unsafe(enable_dc_balance, bool, 0400,
 	"Enable VRR DC balance (0=disabled, 1=enabled). "
 	"Default: 0 (disabled)");
 
+intel_display_param_named_unsafe(enable_hdmi_vrr, bool, 0400,
+	"Enable experimental HDMI 2.1 VRR (0=disabled, 1=enabled). "
+	"Default: 0 (disabled)");
+
 intel_display_param_named_unsafe(enable_panel_replay, int, 0400,
 	"Enable Panel Replay (0=disabled, 1=enabled). Default: -1 (use per-chip default)");
 

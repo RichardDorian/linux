@@ -2580,6 +2580,10 @@ intel_hdmi_set_edid(struct drm_connector *_connector)
 	/* Below we depend on display info having been updated */
 	drm_edid_connector_update(&connector->base, drm_edid);
 
+	if (connector->base.vrr_capable_property)
+		drm_connector_set_vrr_capable_property(&connector->base,
+						       intel_vrr_is_capable(connector));
+
 	connector->detect_edid = drm_edid;
 
 	if (drm_edid_is_digital(drm_edid)) {
@@ -2735,6 +2739,9 @@ intel_hdmi_add_properties(struct intel_hdmi *intel_hdmi, struct drm_connector *_
 
 	if (!HAS_GMCH(display))
 		drm_connector_attach_max_bpc_property(&connector->base, 8, 12);
+
+	if (HAS_VRR(display) && display->params.enable_hdmi_vrr)
+		drm_connector_attach_vrr_capable_property(&connector->base);
 }
 
 /*
