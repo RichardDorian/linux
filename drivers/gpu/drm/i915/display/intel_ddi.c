@@ -4244,7 +4244,11 @@ static void intel_ddi_get_config(struct intel_encoder *encoder,
 
 	intel_psr_get_config(encoder, pipe_config);
 
-	intel_read_dp_sdp(encoder, pipe_config, HDMI_PACKET_TYPE_GAMUT_METADATA);
+	/* On HDMI the GMP DIP carries the VTEM, on DP the HDR metadata SDP */
+	if (intel_crtc_has_type(pipe_config, INTEL_OUTPUT_HDMI))
+		intel_hdmi_read_vtem(encoder, pipe_config);
+	else
+		intel_read_dp_sdp(encoder, pipe_config, HDMI_PACKET_TYPE_GAMUT_METADATA);
 	intel_read_dp_sdp(encoder, pipe_config, DP_SDP_VSC);
 	intel_read_dp_sdp(encoder, pipe_config, DP_SDP_ADAPTIVE_SYNC);
 	intel_dip_sdp_transmission_line_get_config(pipe_config);
