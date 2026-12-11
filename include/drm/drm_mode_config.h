@@ -898,6 +898,13 @@ struct drm_mode_config {
 	struct drm_property *hdr_output_metadata_property;
 
 	/**
+	 * @hdr10plus_metadata_property: Connector property containing HDR10+
+	 * dynamic metadata, see &struct hdr10plus_metadata. Created on first
+	 * use by drm_connector_attach_hdr10plus_metadata_property().
+	 */
+	struct drm_property *hdr10plus_metadata_property;
+
+	/**
 	 * @content_protection_property: DRM ENUM property for content
 	 * protection. See drm_connector_attach_content_protection_property().
 	 */

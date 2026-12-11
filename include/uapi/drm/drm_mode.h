@@ -1094,6 +1094,47 @@ struct hdr_output_metadata {
 };
 
 /**
+ * struct hdr10plus_metadata - HDR10+ dynamic metadata
+ *
+ * Payload of the "HDR10PLUS_METADATA" connector property. It carries the
+ * fields of the HDR10+ Vendor Specific InfoFrame (IEEE OUI 0x90848B), already
+ * reduced to the bit widths the infoframe uses. Userspace is expected to
+ * convert the SMPTE ST 2094-40 metadata of each video frame into this form
+ * and update the property along with the flip that shows that frame.
+ *
+ * Values out of range are rejected at atomic check time.
+ */
+struct hdr10plus_metadata {
+	/** @application_version: Application_Version, 0..3. */
+	__u8 application_version;
+	/**
+	 * @targeted_system_display_max_luminance: 5-bit coded
+	 * Targeted_System_Display_Maximum_Luminance, 0..31.
+	 */
+	__u8 targeted_system_display_max_luminance;
+	/** @average_maxrgb: 8-bit coded Average_MaxRGB. */
+	__u8 average_maxrgb;
+	/** @distribution_values: 8-bit coded Distribution_Values[0..8]. */
+	__u8 distribution_values[9];
+	/** @num_bezier_curve_anchors: Num_Bezier_Curve_Anchors, 0..9. */
+	__u8 num_bezier_curve_anchors;
+	/** @graphics_overlay_flag: Graphics_Overlay_Flag, 0 or 1. */
+	__u8 graphics_overlay_flag;
+	/** @no_delay_flag: No_Delay_Flag, 0 or 1. */
+	__u8 no_delay_flag;
+	/** @pad0: Must be zero. */
+	__u8 pad0;
+	/** @knee_point_x: 10-bit Knee_Point_X, 0..1023. */
+	__u16 knee_point_x;
+	/** @knee_point_y: 10-bit Knee_Point_Y, 0..1023. */
+	__u16 knee_point_y;
+	/** @bezier_curve_anchors: 8-bit coded Bezier_Curve_Anchors[0..8]. */
+	__u8 bezier_curve_anchors[9];
+	/** @pad1: Must be zero. */
+	__u8 pad1[3];
+};
+
+/**
  * DRM_MODE_PAGE_FLIP_EVENT
  *
  * Request that the kernel sends back a vblank event (see

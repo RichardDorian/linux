@@ -1376,6 +1376,13 @@ struct drm_connector_state {
 	struct drm_property_blob *hdr_output_metadata;
 
 	/**
+	 * @hdr10plus_metadata:
+	 * DRM blob property for HDR10+ dynamic metadata, see
+	 * &struct hdr10plus_metadata.
+	 */
+	struct drm_property_blob *hdr10plus_metadata;
+
+	/**
 	 * @hdmi: HDMI-related variable and properties. Filled by
 	 * @drm_atomic_helper_connector_hdmi_check().
 	 */
@@ -2898,6 +2905,9 @@ void drm_connector_attach_panel_type_property(struct drm_connector *connector);
 int drm_connector_attach_broadcast_rgb_property(struct drm_connector *connector);
 int drm_connector_attach_colorspace_property(struct drm_connector *connector);
 void drm_connector_attach_hdr_output_metadata_property(struct drm_connector *connector);
+int drm_connector_attach_hdr10plus_metadata_property(struct drm_connector *connector);
+bool drm_connector_atomic_hdr10plus_metadata_equal(struct drm_connector_state *old_state,
+						   struct drm_connector_state *new_state);
 bool drm_connector_atomic_hdr_metadata_equal(struct drm_connector_state *old_state,
 					     struct drm_connector_state *new_state);
 int drm_mode_create_aspect_ratio_property(struct drm_device *dev);

@@ -3059,6 +3059,37 @@ void drm_connector_attach_hdr_output_metadata_property(struct drm_connector *con
 EXPORT_SYMBOL(drm_connector_attach_hdr_output_metadata_property);
 
 /**
+ * drm_connector_attach_hdr10plus_metadata_property - attach "HDR10PLUS_METADATA" property
+ * @connector: connector to attach the property on.
+ *
+ * This is used to allow userspace to send HDR10+ dynamic metadata, as
+ * &struct hdr10plus_metadata, to the driver. The property is created on
+ * first use. Userspace is expected to update it with every flip that
+ * shows a frame with new metadata.
+ *
+ * Returns:
+ * Zero on success, negative errno on failure.
+ */
+int drm_connector_attach_hdr10plus_metadata_property(struct drm_connector *connector)
+{
+	struct drm_device *dev = connector->dev;
+	struct drm_property *prop = dev->mode_config.hdr10plus_metadata_property;
+
+	if (!prop) {
+		prop = drm_property_create(dev, DRM_MODE_PROP_BLOB,
+					   "HDR10PLUS_METADATA", 0);
+		if (!prop)
+			return -ENOMEM;
+		dev->mode_config.hdr10plus_metadata_property = prop;
+	}
+
+	drm_object_attach_property(&connector->base, prop, 0);
+
+	return 0;
+}
+EXPORT_SYMBOL(drm_connector_attach_hdr10plus_metadata_property);
+
+/**
  * drm_connector_attach_broadcast_rgb_property - attach "Broadcast RGB" property
  * @connector: connector to attach the property on.
  *
@@ -3281,6 +3312,30 @@ bool drm_connector_atomic_hdr_metadata_equal(struct drm_connector_state *old_sta
 	return !memcmp(old_blob->data, new_blob->data, old_blob->length);
 }
 EXPORT_SYMBOL(drm_connector_atomic_hdr_metadata_equal);
+
+/**
+ * drm_connector_atomic_hdr10plus_metadata_equal - checks if the HDR10+ metadata changed
+ * @old_state: old connector state to compare
+ * @new_state: new connector state to compare
+ *
+ * Returns:
+ * True if the metadata are equal, False otherwise
+ */
+bool drm_connector_atomic_hdr10plus_metadata_equal(struct drm_connector_state *old_state,
+						   struct drm_connector_state *new_state)
+{
+	struct drm_property_blob *old_blob = old_state->hdr10plus_metadata;
+	struct drm_property_blob *new_blob = new_state->hdr10plus_metadata;
+
+	if (!old_blob || !new_blob)
+		return old_blob == new_blob;
+
+	if (old_blob->length != new_blob->length)
+		return false;
+
+	return !memcmp(old_blob->data, new_blob->data, old_blob->length);
+}
+EXPORT_SYMBOL(drm_connector_atomic_hdr10plus_metadata_equal);
 
 /**
  * drm_connector_set_vrr_capable_property - sets the variable refresh rate
